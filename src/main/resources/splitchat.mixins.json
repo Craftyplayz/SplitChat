@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "dev.splitchat.mixin",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": [
+    "ChatComponentMixin",
+    "ChatComponentAccessor",
+    "ChatScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

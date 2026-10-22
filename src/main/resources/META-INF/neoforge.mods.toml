@@ -1,0 +1,20 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "splitchat"
+version = "${version}"
+displayName = "SplitChat"
+description = "Adds a second chat and rules that decide which chat each message goes to."
+displayTest = "IGNORE_ALL_VERSION"
+
+[[mixins]]
+config = "splitchat.mixins.json"
+
+[[dependencies.splitchat]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft}"
+ordering = "NONE"
+side = "CLIENT"

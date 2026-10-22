@@ -1,0 +1,3 @@
+# Ship only NeoForge 1.21.1 and Fabric latest, via Stonecutter
+
+v1 builds exactly two jars: NeoForge on Minecraft 1.21.1 and Fabric on the newest Minecraft release (26.x at time of writing). These are the two targets the author actually needs; the earlier plan's 1.20.1–1.21.1 Fabric matrix was dropped, not deferred. Because each jar differs in both loader and Minecraft version, a common-module setup (Architectury, MultiLoader template) doesn't fit, so the project uses Stonecutter with two nodes and loader/version-specific glue in comment-gated blocks, with Mojang mappings in both. The filter engine stays plain Java with no Minecraft imports so both nodes share it unchanged. More targets can be added later as extra Stonecutter nodes.

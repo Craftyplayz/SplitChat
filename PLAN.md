@@ -1,57 +1,61 @@
 # SplitChat — Plan
 
-A client-side Fabric mod that adds a **second chat window** and a rule system that decides
-which messages go there. Rules are edited in-game on a settings screen and can match on
-regex, words, senders, message type, and server.
+A client-side mod that adds a **Secondary chat** and a rule system that decides which
+messages go there. Rules are edited in a browser-based **Rule editor** served locally by the
+mod, and can match on regex, words, senders, message type, formatting, and server.
+
+Terms in **bold** are defined in [GLOSSARY.md](GLOSSARY.md). Decisions with lasting impact
+are in [docs/adr/](docs/adr/).
 
 ---
 
 ## 1. Goals
 
-1. Two chat panes on screen at once: the **main chat** (vanilla) and a **secondary chat**.
-2. **Rules** decide where each incoming message goes: main, secondary, both, or hidden.
-3. A **settings screen** for adding, editing, reordering and testing rules, with no need to
-   edit JSON by hand.
+1. Two chats on screen at once: the **Main chat** (vanilla) and the **Secondary chat**.
+2. **Rules** decide the **Route** of each incoming message: MAIN, SECONDARY, BOTH, or HIDE.
+3. A **Rule editor** in the browser for adding, editing, reordering and testing rules, with
+   no need to edit JSON by hand.
 4. **Client-side only.** Works on any server, vanilla or modded, and in singleplayer.
-5. Supports **Minecraft 1.20.1 – 1.21.1** and the **latest Fabric release** from one codebase.
+5. Ships for **NeoForge 1.21.1** and **Fabric latest** from one codebase.
 
-Out of scope for v1: Forge/NeoForge builds, more than two panes (the design leaves room for
-it), and filtering outgoing messages.
+Out of scope for v1: other loaders or Minecraft versions, more than two chats (the design
+leaves room for it), and filtering outgoing messages.
 
 ---
 
 ## 2. Version targets
 
-| Target | Java | Why |
-|---|---|---|
-| 1.20.1 | 17 | Biggest modpack version |
-| 1.20.4 | 17 | Last 1.20.x before the 1.20.5 component and data changes |
-| 1.20.6 | 21 | Post-1.20.5 API |
-| 1.21.1 | 21 | Long-lived 1.21 modding version |
-| **Latest** (26.x at time of writing) | 25 | "Fabric latest" |
+Only two targets ([ADR 0001](docs/adr/0001-neoforge-1211-and-fabric-latest.md)):
+
+| Target | Loader | Java | Build plugin |
+|---|---|---|---|
+| 1.21.1 | NeoForge | 21 | ModDevGradle |
+| **Latest** (26.3 at time of writing) | Fabric | 25 | Fabric Loom |
 
 **Note on versions:** Mojang moved to year-based version numbers with **26.1**, and that
-release needs Java 25. Before building, check fabricmc.net/develop for the exact newest
-Minecraft and Fabric Loader/API versions and pin them in `gradle.properties`. The "latest"
-target moves, so it should be one Stonecutter entry that is easy to bump.
+release needs Java 25. Before building, check fabricmc.net/develop for the newest Minecraft
+and Fabric Loader/API versions and pin them. The "latest" target moves, so it is one
+Stonecutter node that is easy to bump.
 
-**Multi-version tooling:** [Stonecutter](https://stonecutter.kikugie.dev/) on top of
-Fabric Loom. One source tree with `//? if >=1.21 {` comment-style preprocessor blocks, and
-one jar built per version. This is the standard approach for multi-version Fabric mods
-and is much easier than separate branches.
+**Multi-version tooling:** [Stonecutter](https://stonecutter.kikugie.dev/) with two nodes,
+`1.21.1-neoforge` and `26.3-fabric` (renamed when "latest" is bumped). One source tree, comment-style blocks
+(`//? if fabric {`) for loader and version differences, one jar per node. A common-module
+setup (Architectury, MultiLoader template) doesn't fit, because the two jars differ in both
+loader and Minecraft version.
 
-### Version break points to plan around
+### Differences between the two targets
 
-| Area | What changes |
-|---|---|
-| Chat HUD API | `ChatHud` (Yarn) / `ChatComponent` (Mojmap): line-wrapping and `addMessage` signatures shift between versions |
-| `DrawContext` / `GuiGraphics` | Rendering went through a large rewrite in **1.21.6+** (render-state GUI pipeline), so the second pane's render code needs a separate branch for it |
-| Input | **1.21.9+** replaced the raw `mouseClicked(x, y, button)` / `keyPressed(key, scancode, mods)` parameters with event records, which affects screens and the pane's scroll and click handling |
-| Text / components | 1.20.5 changed component serialization; 1.21.x changed click and hover events |
-| Mappings | 26.x ships unobfuscated, so Yarn becomes less central. Use **Mojang mappings in all targets** to keep class names the same across versions |
+| Area | NeoForge 1.21.1 | Fabric latest |
+|---|---|---|
+| Message events | `ClientChatReceivedEvent` (cancelable; `System` subclass for system messages) | `ChatListener` mixin (chat/system), `ClientReceiveMessageEvents.ALLOW_GAME` (action bar) |
+| Rendering | Pre-1.21.6 immediate `GuiGraphics` drawing | 1.21.6+ render-state GUI pipeline |
+| Input | Raw `mouseClicked(x, y, button)` / `keyPressed(...)` | 1.21.9+ event records |
+| Config screen entry | `IConfigScreenFactory` in the NeoForge mod list | Mod Menu (optional dependency) |
+| Client command | `RegisterClientCommandsEvent` | `ClientCommandRegistrationCallback` |
+| Mappings | Mojang (+ Parchment) | Unobfuscated, Mojang names |
 
-**Decision:** write the mod against **Mojang mappings** everywhere, and keep version-specific
-code in a thin `compat/` layer so the filter engine, config and most UI code are shared.
+**Decision:** Mojang names in both, and version and loader code in a thin `compat/` layer, so
+the filter engine, config, web server and most UI code are shared.
 
 ---
 
@@ -59,30 +63,32 @@ code in a thin `compat/` layer so the filter engine, config and most UI code are
 
 ```
 splitchat/
-├─ SplitChatClient.java        entrypoint: loads config, registers events and keybinds
-├─ filter/
-│  ├─ Rule.java                one rule (conditions + action)
-│  ├─ Condition.java           sealed interface: TextMatch, Sender, MessageType, Server...
-│  ├─ FilterEngine.java        evaluates rules against an IncomingMessage → Route
-│  ├─ IncomingMessage.java     normalized message: plain text, raw Component, sender, type, server
-│  └─ SenderExtractor.java     finds the player name in system-formatted chat (see 4.3)
+├─ SplitChatClient.java        entrypoint (per loader): loads config, registers events, keybinds, command
+├─ filter/                     plain Java, no Minecraft imports
+│  ├─ Rule.java                one Rule (conditions + Action + Modifiers)
+│  ├─ Condition.java           sealed interface: TextMatch, Sender, MessageType, Server, Formatting
+│  ├─ FilterEngine.java        evaluates Rules against an IncomingMessage → Route + Modifiers
+│  ├─ IncomingMessage.java     normalized message: plain text, sender, type, server, formatting facts
+│  └─ SenderExtractor.java     applies Sender patterns to system-message chat (see 4.3)
 ├─ chat/
-│  ├─ SecondaryChat.java       its own message history, scroll, unread count
-│  ├─ ChatPaneRenderer.java    draws a pane (position, size, opacity, fade)
+│  ├─ SecondaryChat.java       its own history, scroll, unread count
+│  ├─ SecondaryChatRenderer.java  draws the Secondary chat (right-justified, fade, below scoreboard)
+│  ├─ RecentMessages.java      last 50 received messages, for testing rules
 │  └─ ChatRouter.java          receives messages, asks FilterEngine, dispatches
 ├─ config/
 │  ├─ SplitChatConfig.java     POJO + Gson load/save, schema version + migration
-│  └─ ConfigIO.java            config/splitchat.json, import/export
+│  └─ ConfigIO.java            config/splitchat.json
+├─ web/
+│  ├─ RuleEditorServer.java    JDK HttpServer on 127.0.0.1, token check, JSON endpoints
+│  └─ (resource) editor.html   the Rule editor: one plain HTML/JS file, no build step
 ├─ gui/
-│  ├─ SettingsScreen.java      tabbed: General | Layout | Rules
-│  ├─ RuleListWidget.java      reorderable list with enable toggles
-│  ├─ RuleEditScreen.java      edit one rule, with a live test box
-│  └─ LayoutEditScreen.java    drag and resize the second pane
+│  ├─ SettingsScreen.java      General | Layout tabs + "Edit rules in browser" button
+│  └─ LayoutEditScreen.java    adjust the Secondary chat over a fake chat preview
 ├─ mixin/
-│  ├─ ChatComponentMixin.java  intercepts addMessage; hides lines routed away from main
-│  ├─ GuiMixin.java            renders the secondary pane next to the vanilla chat
-│  └─ ChatScreenMixin.java     scroll/click/hover on the secondary pane while chat is open
-└─ compat/                     Stonecutter-gated version shims (render, input, text)
+│  ├─ ChatComponentMixin.java  fallback for messages other mods add straight to the chat HUD
+│  ├─ GuiMixin.java            renders the Secondary chat
+│  └─ ChatScreenMixin.java     scroll/click/hover on the Secondary chat, right-click "rule from message"
+└─ compat/                     Stonecutter-gated shims: events, render, input, text, config entry
 ```
 
 ### Message flow
@@ -91,23 +97,26 @@ splitchat/
 Server packet
    │
    ▼
-Fabric API ClientReceiveMessageEvents  (ALLOW_CHAT / ALLOW_GAME)
-   │      gives: Component, signed sender GameProfile (player chat), overlay flag
+Loader message event  (NeoForge ClientChatReceivedEvent / Fabric ChatListenerMixin)
+   │      gives: Component, sender UUID for signed player chat, overlay flag
    ▼
 IncomingMessage (plain text with § codes stripped, sender, type, server address)
    │
    ▼
-FilterEngine → Route { MAIN | SECONDARY | BOTH | HIDE } + optional modifiers
+FilterEngine → Route { MAIN | SECONDARY | BOTH | HIDE } + Modifiers
    │
-   ├─ MAIN / BOTH → let vanilla handle it (return true)
-   ├─ SECONDARY / BOTH → SecondaryChat.add(component)
-   └─ SECONDARY / HIDE → cancel vanilla (return false)
+   ├─ MAIN / BOTH       → let vanilla handle it
+   ├─ SECONDARY / BOTH  → SecondaryChat.add(component)
+   ├─ SECONDARY / HIDE  → cancel vanilla
+   └─ HIDE              → write to the game log only
 ```
 
-Fabric API's `ClientReceiveMessageEvents` has existed since 1.19 and is the same across all
-targets, so routing needs no mixin. Mixins are only needed for **rendering** and **input**
-on the second pane. A fallback `ChatComponentMixin` on `addMessage` covers messages that
-other mods inject straight into the chat HUD without going through the network events.
+On NeoForge, `ClientChatReceivedEvent` fires after vanilla's block/restriction checks, so it routes
+everything. Fabric's `ALLOW_*` events fire *before* those checks and don't stop at another mod's
+veto, so on Fabric chat and system messages are routed by `ChatListenerMixin`, wrapping the calls
+that add to the chat HUD; `ALLOW_GAME` is used only for action-bar messages. A fallback
+`ChatComponentMixin` on `addMessage` covers messages that other mods add straight to the chat HUD,
+skipping ones already routed (one-shot flag).
 
 ---
 
@@ -125,15 +134,19 @@ other mods inject straight into the chat HUD without going through the network e
     { "type": "text",   "mode": "REGEX", "pattern": "^\\[Party\\]", "caseSensitive": false },
     { "type": "server", "pattern": "*.hypixel.net" }
   ],
-  "action": "MOVE",               // MOVE (secondary only) | COPY (both) | HIDE | KEEP (main only)
-  "stopProcessing": true,         // first-match-wins when true
+  "action": "SECONDARY",          // MAIN | SECONDARY | BOTH | HIDE
+  "stopHere": true,
   "modifiers": { "sound": "minecraft:block.note_block.pling", "highlightColor": "#FFAA00" }
 }
 ```
 
-Rules run **top to bottom**. The first rule with `stopProcessing: true` that matches decides
-the route. Rules without it can stack modifiers such as a sound or highlight. If nothing
-matches, the **default route** (set in General, normally MAIN) applies.
+Rules run **top to bottom**:
+
+- The **first** matching Rule sets the Route. Later matches never change it.
+- A matching Rule without **Stop here** lets evaluation continue, so later matching Rules can
+  add **Modifiers** (sound, highlight).
+- The first matching Rule with **Stop here** ends evaluation.
+- If nothing matches, the **Default route** (set in General, normally MAIN) applies.
 
 ### 4.2 Condition types
 
@@ -151,21 +164,21 @@ users get whole-word matching without writing regex.
 
 ### 4.3 Getting the sender reliably
 
-- **Signed player chat** (vanilla servers, many modern servers): Fabric gives the sender's
-  `GameProfile` directly, which is exact.
+- **Signed player chat** (vanilla servers, many modern servers): the loader event gives the
+  sender's UUID directly, which is exact.
 - **System-message chat** (most Spigot/Paper/Bungee servers send chat as system messages):
-  `SenderExtractor` runs an ordered list of **sender patterns**, which are regexes with a named
-  group `(?<name>…)`. Built-in defaults cover the common shapes: `<Name> msg`,
+  `SenderExtractor` runs an ordered list of **Sender patterns**, which are regexes with a
+  named group `(?<name>…)`. Built-in defaults cover the common shapes: `<Name> msg`,
   `[Rank] Name: msg`, `Name » msg`, and `From Name: msg` for whispers. Users can add their own
-  per server in the settings.
+  per server.
 - Names are checked against the tab list (`ClientPacketListener.getOnlinePlayers()`) to cut
   false positives.
 
 ### 4.4 Performance and safety
 
-- Compile regexes once when the config loads or a rule is saved, never per message.
-- Bad regex: the rule editor shows the `PatternSyntaxException` inline and the rule cannot
-  be saved while it is invalid. Rules loaded with a bad regex are disabled with a warning.
+- Compile regexes once when the config loads or rules are saved, never per message.
+- Bad regex: the Rule editor shows the `PatternSyntaxException` inline and Save is blocked
+  while any rule is invalid. Rules loaded with a bad regex are disabled with a warning.
 - Catastrophic backtracking: run the match through a `CharSequence` wrapper that throws
   after a step budget, so one bad pattern can't freeze the game.
 - Strip `§` formatting codes before text matching, with a per-rule option to match the raw
@@ -173,93 +186,104 @@ users get whole-word matching without writing regex.
 
 ---
 
-## 5. The second chat pane
+## 5. The Secondary chat
 
 - **Own history** (default 100 lines, configurable). It does not share vanilla's buffer.
-- **Layout presets:** right side of the screen (default), above the main chat, or free
-  position (drag in `LayoutEditScreen`). Width, height, scale, background opacity and
-  line spacing are all set independently of vanilla's chat options.
+- **Position:** pinned to the **right edge** of the screen. Each line is **right-justified**:
+  its text ends at the right edge, and wrapped lines are right-justified too.
+- **Scoreboard:** when the scoreboard sidebar is visible, the Secondary chat's top edge stops
+  at the scoreboard's bottom edge, so they never overlap.
+- **Layout settings:** width, height, scale, background opacity and line spacing, set
+  independently of vanilla's chat options.
 - **Behavior matches vanilla:** lines fade after 10 s while chat is closed; the full history
   shows and scrolls when chat is open; click events (links, `/commands`) and hover tooltips
-  work.
-- **Tabs (stretch goal):** let each rule name a tab ("Party", "Trade", "Whispers") and show
-  them as small tabs on the second pane, with unread badges.
-- **Optional extras:** timestamps per pane, a "compact duplicates" (×3) toggle, and a
-  keybind to swap which pane has focus or to clear the second pane.
+  work. Hit-testing uses the right-justified x positions.
+- **Tabs (v1.1):** let each Rule name a tab ("Party", "Trade", "Whispers") and show them as
+  small tabs on the Secondary chat, with unread badges.
+- **Optional extras:** timestamps, a "compact duplicates" (×3) toggle, and a keybind to
+  clear the Secondary chat.
 
 ---
 
-## 6. Settings screen
+## 6. Settings
 
-Opened from **Mod Menu** (optional dependency), a **keybind** (default unbound), and the
-`/splitchat` client command.
+### 6.1 In-game settings screen
 
-**Library choice:** build the screens by hand on vanilla `Screen` widgets. A rule list with
-drag-reorder, nested conditions and a live tester does not map well onto Cloth Config or
-YACL list widgets, and avoiding them removes a dependency that would need a compatible
-version for every target. Mod Menu stays an optional `modImplementation`.
+Opened from the loader's mod list (NeoForge config button / Mod Menu on Fabric), a
+**keybind** (default unbound), and the `/splitchat` client command. Built by hand on vanilla
+`Screen` widgets, with no config library.
 
-### Tabs
+1. **General:** enable mod, Default route, history size, sound on Secondary chat message,
+   timestamp toggle, Sender patterns list, and the **Edit rules in browser** button.
+2. **Layout:** sliders for width, height, scale and opacity, and an "Adjust…" button that
+   opens `LayoutEditScreen` over a fake chat preview.
 
-1. **General:** enable mod, default route, history size, sound on secondary message,
-   timestamp toggles, sender patterns list.
-2. **Layout:** position preset, sliders for width, height, scale and opacity, and an
-   "Edit position…" button that opens the drag editor over a fake chat preview.
-3. **Rules**
-   - List: drag handle · enable checkbox · name · one-line summary
-     (`text ~ /^\[Party\]/ → MOVE`) · edit / duplicate / delete
-   - "+ New rule" with **templates**: *Whispers*, *Party/Guild*, *Trade spam*,
-     *Specific player*, *Server announcements*, *Death messages*
-   - Import/export the whole rule set as JSON to the clipboard, so people can share rule sets
+### 6.2 Rule editor (browser)
 
-### Rule editor
+See [ADR 0002](docs/adr/0002-rules-edited-in-local-web-ui.md).
 
-```
-┌ Edit rule ───────────────────────────────────────────┐
-│ Name [Party chat              ]   Enabled [x]         │
-│ Match [ALL ▾] of these conditions:                    │
-│  [Text ▾] [Regex ▾] [^\[Party\]          ] Aa [ ] ✕   │
-│  [Server ▾]         [*.hypixel.net       ]        ✕   │
-│  + Add condition                                       │
-│ Action [Move to 2nd chat ▾]   Stop here [x]           │
-│ Sound [none ▾]   Highlight [■ #FFAA00]                │
-│ ─ Test ─────────────────────────────────────────────  │
-│ Message [[Party] Steve: anyone up for dungeons?]      │
-│ Sender  [Steve]  Type [system ▾]                      │
-│ ✔ Matches → Secondary   (regex group 0: "[Party]")    │
-│ [Test against last 50 chat lines]                     │
-│                         [Cancel]  [Save]              │
-└───────────────────────────────────────────────────────┘
-```
+- **Server:** `com.sun.net.httpserver.HttpServer` (built into the JDK, no dependency), bound
+  to `127.0.0.1` on a random free port. Starts when the button is first clicked, stops when
+  the game exits.
+- **Security:** a random token generated at server start is part of the URL the button
+  opens. Every request must carry the token, and requests whose `Origin` is not the
+  server's own address are rejected, so other websites can't read or change rules.
+- **Page:** one plain HTML/JS file shipped as a jar resource. No Node, no bundler.
+- **Endpoints (JSON):**
+  - `GET  /api/rules`: current rule set
+  - `POST /api/rules`: validate and save the whole rule set; writes config and reloads rules
+    in-game. Rejected with per-rule errors if any rule is invalid.
+  - `POST /api/test`: run one rule (unsaved) against a sample message, returning per-condition
+    pass/fail
+  - `POST /api/test-recent`: run one rule against the last 50 received messages
+  - `GET  /api/draft`: a pending "rule from message" prefill, if any
+- **Matching always runs in Java** through these endpoints, never in browser JavaScript, so the
+  tester agrees with the game.
+- **Changes apply only on Save.** A half-edited regex never goes live.
 
-- The **live tester** re-evaluates on every keystroke and shows which condition passed or
-  failed.
-- **"Test against recent chat"** runs the rule over the last 50 received messages and lists
-  hits, which is the quickest way to tune a regex.
-- **"Create rule from message":** right-click (or shift-click) a chat line to get a new rule
-  pre-filled with that sender or text.
+**Page layout:**
+
+- Rule list: drag handle · enable checkbox · name · one-line summary
+  (`text ~ /^\[Party\]/ → SECONDARY`) · duplicate / delete. Drag-reorder uses native HTML5
+  drag events.
+- Rule form: name, enabled, ALL/ANY, conditions (add/remove), Action, Stop here, Modifiers.
+- **Live tester:** sample message, sender and type; re-evaluates as you type (debounced) and
+  shows which condition passed or failed.
+- **Test against recent chat:** lists which of the last 50 messages the rule hits.
+- **Templates:** *Whispers*, *Party/Guild*, *Trade spam*, *Specific player*,
+  *Server announcements*, *Death messages*.
+- **Import/export** the whole rule set as JSON (copy/paste or file), so people can share
+  rule sets.
+
+### 6.3 Create rule from message
+
+Right-click a line in either chat while chat is open. The mod stores a draft rule prefilled
+with that line's sender (or text if no sender), starts the server if needed, and opens the
+Rule editor with the draft loaded.
 
 ---
 
 ## 7. Config storage
 
-- `config/splitchat.json`, written with Gson. Save on screen close and when a rule is saved.
+- `config/splitchat.json`, written with Gson. Saved when the settings screen closes and when
+  the Rule editor saves.
 - `"schemaVersion"` field plus a migration step, so later releases can change the format
   without wiping users' rules.
-- Optional **per-server profiles** (v1.1): rule sets keyed by server address, with a global
-  set as the fallback.
+- **Per-server profiles (v1.1):** rule sets keyed by server address, with a global set as the
+  fallback.
 
 ---
 
 ## 8. Compatibility
 
-- **Other chat mods** (Chat Patches, Chat Heads, No Chat Reports, BetterChat,
-  ChatTabs): routing uses Fabric events, which those mods also respect. Mixins inject at
-  `HEAD`/`TAIL` with `@WrapOperation` (MixinExtras, bundled with Fabric Loader 0.15+) and
-  avoid `@Overwrite`. Test with Chat Patches and No Chat Reports in particular.
+- **Other chat mods** (Chat Patches, Chat Heads, No Chat Reports, BetterChat, ChatTabs):
+  routing uses the loaders' message events, which those mods also respect. Mixins inject at
+  `HEAD`/`TAIL` or use `@WrapOperation` (MixinExtras, available on both loaders) and avoid
+  `@Overwrite`. Test with Chat Patches and No Chat Reports in particular.
 - **Chat reporting:** the mod only changes where messages are shown, never the signature
   chain, so it can't break secure chat.
-- **Narrator:** messages moved to the secondary pane are still passed to the narrator.
+- **Narrator:** messages routed to the Secondary chat are still passed to the narrator.
+- **HIDE:** hidden messages are still written to `latest.log`.
 
 ---
 
@@ -267,39 +291,29 @@ version for every target. Mod Menu stays an optional `modImplementation`.
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | **Scaffold** | Stonecutter + Loom project builds empty jars for 1.20.1, 1.21.1 and latest. CI (GitHub Actions) builds every target |
-| M1 | **Filter engine** | `Rule`, conditions and `FilterEngine` as plain Java with no Minecraft imports, and JUnit tests for every mode, invalid regex and the backtracking guard |
-| M2 | **Routing** | Messages go to MAIN/SECONDARY/BOTH/HIDE through Fabric events. Secondary history is kept but only logged |
-| M3 | **Second pane rendering** | Pane draws, fades and scrolls on 1.20.1 and 1.21.1 |
-| M4 | **Latest-version port** | Render (1.21.6+ pipeline) and input (1.21.9+ events) shims. All targets at parity |
-| M5 | **Config + General/Layout tabs** | JSON persistence, Mod Menu entry, layout drag editor |
-| M6 | **Rules tab + rule editor** | List, reorder, templates, live tester, test-against-recent-chat |
-| M7 | **Sender extraction** | Default patterns, user patterns, tab-list check |
-| M8 | **Polish** | Click/hover on the secondary pane, sounds, highlight, timestamps, import/export, "rule from message" |
-| M9 | **Release** | Modrinth/CurseForge jars per version, README with screenshots |
-| v1.1 | Tabs on the second pane, per-server profiles, nested condition groups |
+| M0 | **Scaffold** | Stonecutter project with `1.21.1-neoforge` and `26.3-fabric` nodes builds empty jars. GitHub Actions builds both |
+| M1 | **Filter engine** | `Rule`, conditions and `FilterEngine` as plain Java with no Minecraft imports, and JUnit tests for every mode, first-match routing, Modifier stacking, invalid regex and the backtracking guard |
+| M2 | **Routing** | Messages go to MAIN/SECONDARY/BOTH/HIDE through both loaders' events. Secondary history is kept but only logged |
+| M3 | **Secondary chat rendering** | Draws right-justified, fades, scrolls and stays below the scoreboard on NeoForge 1.21.1 |
+| M4 | **Fabric latest port** | Render (render-state pipeline) and input (event records) shims. Both targets at parity |
+| M5 | **Config + settings screen** | JSON persistence, General/Layout tabs, mod-list entry on both loaders, layout editor |
+| M6 | **Rule editor** | Local server with token + Origin check, rule list, reorder, form, Save with validation |
+| M7 | **Tester + templates** | Live tester, test against recent chat, templates, import/export |
+| M8 | **Sender extraction** | Default Sender patterns, user patterns, tab-list check |
+| M9 | **Polish** | Click/hover on the Secondary chat, Formatting condition, sounds, highlight, timestamps, rule from message |
+| M10 | **Release** | Modrinth/CurseForge jars for both targets, README with screenshots |
+| v1.1 | Tabs on the Secondary chat, per-server profiles, nested condition groups |
 
 **M1 first:** the filter engine has no Minecraft dependency, so it can be built and fully
-tested before any rendering work, and it is shared by every version target.
+tested before any rendering work, and both targets share it.
 
 ---
 
 ## 10. Testing
 
-- **Unit (JUnit 5):** FilterEngine, WORDS escaping, sender patterns, config migration.
-- **Game tests:** Fabric client game tests (`fabric-client-gametest-api-v1`, available on
-  newer targets) to inject messages and check routing. On older targets, use a manual
-  checklist.
+- **Unit (JUnit 5):** FilterEngine, WORDS escaping, Sender patterns, config migration, Rule
+  editor request validation (token, Origin, bad JSON).
+- **Game tests:** Fabric client game tests (`fabric-client-gametest-api-v1`) on the Fabric
+  node to inject messages and check routing. NeoForge node: manual checklist.
 - **Manual matrix:** each target × {singleplayer, vanilla server, Paper server with a chat
-  plugin} × {GUI scale 1–4, chat scale 0.5–1}.
-
----
-
-## 11. Open questions
-
-1. **How far back?** This plan reads "before 1.21.1" as 1.20.1 → 1.21.1. Going down to
-   1.19.x is possible, since Fabric's message events exist there, but it adds another render
-   and text branch.
-2. **Versions between 1.21.1 and latest** (1.21.4, 1.21.5, 1.21.8…): skip them, or add them
-   as extra Stonecutter targets later?
-3. **Default layout:** second pane on the right side or stacked above the main chat?
+  plugin} × {GUI scale 1–4, chat scale 0.5–1} × {scoreboard on/off}.

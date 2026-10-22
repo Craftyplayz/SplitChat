@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SplitChat Rule editor</title>
+<style>
+/* ---------- Theme tokens ---------- */
+:root {
+  color-scheme: dark;
+  --bg: #15181c; --panel: #1d2127; --panel-2: #252a31; --border: #343a43;
+  --text: #e6e8eb; --muted: #9aa3ad; --accent: #5fbf5a; --accent-ink: #0d1a0c;
+  --gold: #e6b422; --danger: #ef6b6b; --ok: #6fd36a; --focus: #f2c94c;
+  --radius: 8px; --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f3f4f1; --panel: #ffffff; --panel-2: #f0f2ee; --border: #d3d8cf;
+    --text: #1d2318; --muted: #5d6658; --accent: #3a8f35; --accent-ink: #ffffff;
+    --gold: #a87900; --danger: #c43c3c; --ok: #2e8a29; --focus: #b07d00;
+  }
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); }
+.hidden { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+input[type=text], input:not([type]), select, textarea {
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 8px; min-width: 0;
+}
+textarea { width: 100%; resize: vertical; font-family: var(--mono); }
+input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+input[type=color] { width: 40px; height: 30px; padding: 0 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
+
+.btn {
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 12px; cursor: pointer; white-space: nowrap;
+}
+.btn:hover:not(:disabled) { border-color: var(--muted); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.icon { padding: 2px 8px; }
+.btn.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+.btn.link { background: none; border: none; color: var(--accent); padding: 2px 4px; }
+
+/* ---------- Header & banners ---------- */
+header {
+  display: flex; align-items: center; gap: 12px; padding: 10px 20px;
+  border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5;
+}
+header h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+header h1 .logo { color: var(--accent); }
+.spacer { flex: 1; }
+#dirty { color: var(--gold); font-weight: 600; }
+.banner { padding: 8px 20px; background: var(--danger); color: #fff; display: flex; gap: 12px; align-items: center; }
+.banner .btn { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.4); color: #fff; }
+#toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 20;
+  background: var(--panel-2); border: 1px solid var(--accent); border-left-width: 4px;
+  padding: 10px 16px; border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.35);
+}
+#toast.error { border-color: var(--danger); }
+
+/* ---------- Layout ---------- */
+main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 20px; padding: 20px; align-items: start; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+.panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 12px; }
+.panel + .panel { margin-top: 16px; }
+
+/* ---------- Rule list ---------- */
+#rule-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rule-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--panel-2);
+}
+.rule-row.selected { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.rule-row.has-error { border-color: var(--danger); box-shadow: inset 3px 0 0 var(--danger); }
+.rule-row.disabled .row-main { opacity: .55; }
+.rule-row.drop-before { box-shadow: 0 -3px 0 var(--gold); }
+.rule-row.drop-after { box-shadow: 0 3px 0 var(--gold); }
+.rule-row.dragging { opacity: .4; }
+.handle { cursor: grab; color: var(--muted); user-select: none; font-family: var(--mono); letter-spacing: -2px; }
+.row-main { flex: 1; min-width: 0; text-align: left; background: none; border: none; padding: 2px; cursor: pointer; }
+.row-name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-summary { display: block; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-err { color: var(--danger); font-weight: 700; }
+.row-actions { display: flex; gap: 2px; }
+.row-actions .btn { padding: 1px 6px; font-size: 12px; }
+.list-foot { font-size: 12px; margin-top: 10px; }
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; min-width: 260px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(0,0,0,.35); padding: 4px; list-style: none; margin: 0;
+}
+.menu button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.menu button:hover, .menu button:focus-visible { background: var(--panel-2); }
+.menu small { display: block; color: var(--muted); }
+
+/* ---------- Rule form ---------- */
+.empty { padding: 40px; text-align: center; color: var(--muted); }
+.form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.form-row > label { display: flex; align-items: center; gap: 6px; }
+#f-name { flex: 1; min-width: 200px; font-size: 16px; font-weight: 600; }
+.hint { font-size: 12px; color: var(--muted); }
+.errors { color: var(--danger); margin: 0 0 10px; padding-left: 18px; }
+.cond-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.cond {
+  display: grid; grid-template-columns: 22px 170px 1fr auto; gap: 8px; align-items: start;
+  padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
+}
+.cond.err { border-color: var(--danger); }
+.cond-mark { font-weight: 700; padding-top: 5px; text-align: center; }
+.cond-mark.pass { color: var(--ok); }
+.cond-mark.fail { color: var(--danger); }
+.cond-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cond-fields .grow { flex: 1; min-width: 160px; }
+.cond-fields label { display: inline-flex; align-items: center; gap: 5px; }
+.cond-notes { grid-column: 2 / -1; font-size: 12px; }
+.cond-notes:empty { display: none; }
+.cond-notes .detail { color: var(--muted); font-family: var(--mono); }
+.cond-notes .error { color: var(--danger); }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px 2px 6px; cursor: pointer; background: var(--panel); }
+.chip:has(input:checked) { border-color: var(--accent); }
+.unsupported { color: var(--gold); padding-top: 5px; }
+fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin: 0 0 14px; }
+legend { color: var(--muted); padding: 0 4px; font-size: 12px; }
+@media (max-width: 700px) { .cond { grid-template-columns: 22px 1fr auto; } .cond-fields { grid-column: 2 / -1; grid-row: 2; } }
+
+/* ---------- Tester ---------- */
+.tester-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 10px; }
+.tester-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.tester-grid label > * { color: var(--text); }
+@media (max-width: 700px) { .tester-grid { grid-template-columns: 1fr 1fr; } .tester-grid .wide { grid-column: 1 / -1; } }
+#test-result { margin: 12px 0; font-weight: 600; min-height: 1.4em; }
+#test-result.pass { color: var(--ok); }
+#test-result.fail { color: var(--danger); }
+.hits { list-style: none; padding: 0; margin: 8px 0 0; max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.hits li { padding: 5px 8px; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.hits li:last-child { border-bottom: none; }
+.badge { display: inline-block; font-family: var(--font); font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-right: 6px; }
+
+/* ---------- Dialogs & full-page states ---------- */
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); width: min(640px, 92vw); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog h2 { margin-top: 0; font-size: 16px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.fullpage { max-width: 520px; margin: 18vh auto; text-align: center; padding: 0 16px; }
+.fullpage h1 { font-size: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo">&#9632;</span> SplitChat <span class="muted">Rule editor</span></h1>
+  <span id="dirty" class="hidden">Unsaved changes</span>
+  <span class="spacer"></span>
+  <button class="btn" id="btn-import" type="button">Import</button>
+  <button class="btn" id="btn-export" type="button">Export</button>
+  <button class="btn primary" id="btn-save" type="button" disabled title="Save (Ctrl+S)">Save</button>
+</header>
+<div id="offline" class="banner hidden" role="alert">
+  <span>Minecraft isn't running or the editor was closed.</span>
+  <button class="btn" id="btn-retry" type="button">Retry</button>
+</div>
+<main>
+  <section class="panel" aria-labelledby="h-rules">
+    <h2 id="h-rules">Rules <span class="muted">(top to bottom)</span></h2>
+    <ul id="rule-list" aria-label="Rules"></ul>
+    <div class="menu-wrap">
+      <button class="btn" id="btn-new" type="button" aria-haspopup="menu" aria-expanded="false">+ New rule</button>
+      <ul id="template-menu" class="menu hidden" role="menu"></ul>
+    </div>
+    <p class="list-foot muted" id="default-route"></p>
+  </section>
+  <div>
+    <section class="panel" id="editor" aria-label="Rule"></section>
+    <section class="panel" id="tester" aria-labelledby="h-tester">
+      <h2 id="h-tester">Live tester</h2>
+      <div class="tester-grid">
+        <label class="wide">Message text<input id="t-text" type="text" placeholder="[Party] Notch: hello"></label>
+        <label>Sender<input id="t-sender" type="text" placeholder="(none)"></label>
+        <label>Type<select id="t-type"></select></label>
+        <label>Server<input id="t-server" type="text" placeholder="(singleplayer)"></label>
+      </div>
+      <div id="test-result" role="status" aria-live="polite"></div>
+      <button class="btn" id="btn-recent" type="button">Test against recent chat</button>
+      <div id="recent" aria-live="polite"></div>
+    </section>
+  </div>
+</main>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
+
+<dialog id="dlg-export" aria-labelledby="h-export">
+  <h2 id="h-export">Export rules</h2>
+  <p class="muted" id="export-note"></p>
+  <textarea id="export-text" rows="14" readonly aria-label="Exported rules JSON"></textarea>
+  <div class="dialog-actions">
+    <button class="btn" id="btn-download" type="button">Download .json</button>
+    <button class="btn primary" type="button" data-close>Close</button>
+  </div>
+</dialog>
+<dialog id="dlg-import" aria-labelledby="h-import">
+  <h2 id="h-import">Import rules</h2>
+  <p class="muted">Paste exported JSON or choose a file. Imported rules are added after your current rules.</p>
+  <p><input type="file" id="import-file" accept=".json,application/json" aria-label="Rules file"></p>
+  <textarea id="import-text" rows="12" aria-label="Rules JSON to import"></textarea>
+  <p class="errors hidden" id="import-error" role="alert"></p>
+  <div class="dialog-actions">
+    <button class="btn" type="button" data-close>Cancel</button>
+    <button class="btn primary" id="btn-do-import" type="button">Import</button>
+  </div>
+</dialog>
+
+<script>
+'use strict';
+
+/* ---------- Constants & labels ---------- */
+// Labels for known enum values; unknown values fall back to the raw name.
+const LABELS = {
+  route: { MAIN: 'Main chat only', SECONDARY: 'Secondary chat only', BOTH: 'Both chats', HIDE: 'Hide' },
+  messageType: {
+    PLAYER_CHAT: 'Player chat', SYSTEM: 'System', WHISPER_IN: 'Whisper (incoming)', WHISPER_OUT: 'Whisper (outgoing)',
+    TEAM: 'Team', ACTION_BAR: 'Action bar', SAY: '/say', EMOTE: '/me', DEATH: 'Death',
+    ADVANCEMENT: 'Advancement', JOIN_LEAVE: 'Join / leave',
+  },
+  textMode: {
+    CONTAINS: 'contains', WORDS: 'has any of the words', EXACT: 'is exactly',
+    STARTS_WITH: 'starts with', ENDS_WITH: 'ends with', REGEX: 'matches regex',
+  },
+  matchMode: { ALL: 'all', ANY: 'any' },
+};
+const label = (kind, v) => LABELS[kind]?.[v] ?? v;
+
+// Used only if the server sends no meta.
+const DEFAULT_META = {
+  routes: Object.keys(LABELS.route), messageTypes: Object.keys(LABELS.messageType),
+  textModes: Object.keys(LABELS.textMode), matchModes: Object.keys(LABELS.matchMode),
+};
+const VANILLA_COLORS = ['black', 'dark_blue', 'dark_green', 'dark_aqua', 'dark_red', 'dark_purple', 'gold', 'gray',
+  'dark_gray', 'blue', 'green', 'aqua', 'red', 'light_purple', 'yellow', 'white'];
+const COMMON_SOUNDS = ['minecraft:block.note_block.pling', 'minecraft:block.note_block.bell', 'minecraft:block.note_block.chime',
+  'minecraft:entity.experience_orb.pickup', 'minecraft:entity.player.levelup', 'minecraft:ui.button.click', 'minecraft:block.bell.use'];
+const MSG = {
+  expired: 'This editor link has expired. Open it again from SplitChat settings in Minecraft.',
+  draft: 'New rule from chat message',
+  saved: 'Saved — active in game',
+};
+
+/* ---------- State ---------- */
+const TOKEN = new URLSearchParams(location.search).get('token') || '';
+history.replaceState(null, '', location.pathname);
+
+const state = {
+  loaded: false,
+  expired: false,
+  rules: [],              // raw rule objects from the server; unknown fields are kept as-is
+  savedSnapshot: '[]',    // JSON of rules as last saved, for dirty tracking
+  defaultRoute: 'MAIN',
+  meta: DEFAULT_META,
+  selectedId: null,
+  saveErrors: [],         // RuleError[] from the last rejected save
+  saving: false,
+  tester: { text: '', sender: '', type: 'PLAYER_CHAT', server: '' },
+  testResult: null,       // { ruleId, matched, conditions, errors }
+  recent: null,           // { ruleId, loading } | { ruleId, total, hits, errors } | { ruleId, failed }
+  dragId: null,
+};
+const isDirty = () => JSON.stringify(state.rules) !== state.savedSnapshot;
+const selectedRule = () => state.rules.find(r => r.id === state.selectedId) || null;
+const errorsFor = (ruleId, index) => state.saveErrors.filter(e => e.ruleId === ruleId && (index === undefined || e.conditionIndex === index));
+
+/* ---------- DOM helpers ---------- */
+const $ = id => document.getElementById(id);
+
+/** createElement helper. props: class, text, on* handlers, k (focus key), anything else -> attribute/property. */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, val] of Object.entries(props)) {
+    if (val === undefined || val === null || val === false) continue;
+    if (key === 'class') el.className = val;
+    else if (key === 'text') el.textContent = val;
+    else if (key === 'k') el.dataset.k = val;
+    else if (key.startsWith('on')) el.addEventListener(key.slice(2), val);
+    else if (key in el && typeof val !== 'string') el[key] = val;   // value, checked, disabled...
+    else if (key === 'value') el.value = val;
+    else el.setAttribute(key, val === true ? '' : val);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+function selectEl(props, values, labelFn, current) {
+  const opts = values.includes(current) || current === undefined ? values : [...values, current]; // keep unknown current value
+  const sel = h('select', props, opts.map(v => h('option', { value: v, text: labelFn(v) })));
+  sel.value = current ?? '';
+  return sel;
+}
+
+/** Re-renders while keeping focus and caret on the element with the same data-k. */
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const k = a?.dataset?.k;
+  const sel = k && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!k) return;
+  const el = document.querySelector(`[data-k="${CSS.escape(k)}"]`);
+  if (el && el !== a) {
+    el.focus();
+    if (sel && sel[0] !== null) try { el.setSelectionRange(...sel); } catch { /* not a text input */ }
+  }
+}
+
+let toastTimer;
+function toast(text, isError = false) {
+  const t = $('toast');
+  t.textContent = text;
+  t.className = isError ? 'error' : '';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), isError ? 6000 : 3000);
+}
+
+const splitList = s => s.split(',').map(x => x.trim()).filter(Boolean);
+const triToStr = v => v === true ? 'yes' : v === false ? 'no' : 'any';
+const strToTri = s => s === 'yes' ? true : s === 'no' ? false : null;
+const triSelect = (props, value) =>
+  selectEl(props, ['any', 'yes', 'no'], v => v, triToStr(value));
+
+/* ---------- Condition types ----------
+ * To add a condition type, add one entry here:
+ *   label:   shown in the type dropdown
+ *   create(): default condition object (including "type")
+ *   render(cond, ui): returns the field elements; mutate cond, then call
+ *                     ui.edit() for typing or ui.restructure() when the row must re-render
+ *   summary(cond): short text for the rule list
+ */
+const CONDITION_TYPES = {
+  text: {
+    label: 'Text',
+    create: () => ({ type: 'text', mode: 'CONTAINS', pattern: '', caseSensitive: false, invert: false, matchRaw: false }),
+    render(c, ui) {
+      const placeholder = { WORDS: 'trade, wts, wtb', REGEX: '^\\[Party\\]' }[c.mode] ?? 'text';
+      return [
+        h('label', {}, h('input', { type: 'checkbox', k: ui.k + 'invert', checked: !!c.invert,
+          onchange: e => { c.invert = e.target.checked; ui.restructure(); } }), 'not'),
+        selectEl({ k: ui.k + 'mode', 'aria-label': 'Text mode', onchange: e => { c.mode = e.target.value; ui.restructure(); } },
+          state.meta.textModes, v => label('textMode', v), c.mode),
+        h('input', { type: 'text', class: 'grow mono', k: ui.k + 'pattern', 'aria-label': 'Text pattern', placeholder,
+          value: c.pattern ?? '', oninput: e => { c.pattern = e.target.value; ui.edit(); } }),
+        h('label', {}, h('input', { type: 'checkbox', k: ui.k + 'case', checked: !!c.caseSensitive,
+          onchange: e => { c.caseSensitive = e.target.checked; ui.edit(); } }), 'Case sensitive'),
+        h('label', { title: 'Match against the text including § formatting codes' },
+          h('input', { type: 'checkbox', k: ui.k + 'raw', checked: !!c.matchRaw,
+            onchange: e => { c.matchRaw = e.target.checked; ui.edit(); } }), 'Match § codes'),
+      ];
+    },
+    summary(c) {
+      const p = c.pattern ?? '';
+      const body = c.mode === 'REGEX' ? `~ /${p}/` : c.mode === 'WORDS' ? `words ${splitList(p).join('|')}`
+        : `${label('textMode', c.mode)} "${p}"`;
+      return `${c.invert ? 'not ' : ''}text ${body}`;
+    },
+  },
+
+  sender: {
+    label: 'Sender',
+    create: () => ({ type: 'sender', names: [], negate: false }),
+    render(c, ui) {
+      const input = h('input', { type: 'text', class: 'grow', k: ui.k + 'names', 'aria-label': 'Player names',
+        placeholder: 'Notch, jeb_', value: (c.names ?? []).join(', '),
+        oninput: e => { c.names = splitList(e.target.value); ui.edit(); } });
+      return [
+        selectEl({ k: ui.k + 'negate', 'aria-label': 'is or is not',
+          onchange: e => { c.negate = e.target.value === 'not'; ui.restructure(); } }, ['is', 'not'],
+          v => v === 'is' ? 'is' : 'is not', c.negate ? 'not' : 'is'),
+        input,
+        h('button', { type: 'button', class: 'btn icon', k: ui.k + 'me', title: 'Add yourself (@me)', disabled: (c.names ?? []).includes('@me'),
+          onclick: () => { c.names = [...(c.names ?? []), '@me']; ui.restructure(); } }, '+ me'),
+      ];
+    },
+    summary: c => `sender ${c.negate ? 'is not' : 'is'} ${(c.names ?? []).join(', ') || '(nobody)'}`,
+  },
+
+  messageType: {
+    label: 'Message type',
+    create: () => ({ type: 'messageType', types: [] }),
+    render(c, ui) {
+      c.types ??= [];
+      const all = [...new Set([...state.meta.messageTypes, ...c.types])];
+      return h('div', { class: 'cond-fields', role: 'group', 'aria-label': 'Message types' }, all.map(t =>
+        h('label', { class: 'chip' }, h('input', { type: 'checkbox', k: ui.k + 'type-' + t, checked: c.types.includes(t),
+          onchange: e => { c.types = e.target.checked ? [...c.types, t] : c.types.filter(x => x !== t); ui.edit(); } }),
+          label('messageType', t))));
+    },
+    summary: c => `type ${(c.types ?? []).map(t => label('messageType', t)).join(' / ') || '(none)'}`,
+  },
+
+  server: {
+    label: 'Server',
+    create: () => ({ type: 'server', pattern: '', singleplayer: false }),
+    render: (c, ui) => [
+      h('input', { type: 'text', class: 'grow mono', k: ui.k + 'pattern', 'aria-label': 'Server address pattern',
+        placeholder: '*.hypixel.net', value: c.pattern ?? '', oninput: e => { c.pattern = e.target.value; ui.edit(); } }),
+      h('label', {}, h('input', { type: 'checkbox', k: ui.k + 'sp', checked: !!c.singleplayer,
+        onchange: e => { c.singleplayer = e.target.checked; ui.edit(); } }), 'Also singleplayer'),
+    ],
+    summary: c => `server ${c.pattern || '(any)'}${c.singleplayer ? ' or singleplayer' : ''}`,
+  },
+
+  formatting: {
+    label: 'Formatting',
+    create: () => ({ type: 'formatting', color: null, bold: null, hasClickEvent: null }),
+    render(c, ui) {
+      const custom = typeof c.color === 'string' && !VANILLA_COLORS.includes(c.color);
+      const colorSel = selectEl({ k: ui.k + 'color', 'aria-label': 'Color',
+        onchange: e => {
+          const v = e.target.value;
+          c.color = v === 'any' ? null : v === 'custom' ? (custom ? c.color : '#FFAA00') : v;
+          ui.restructure();
+        } }, ['any', ...VANILLA_COLORS, 'custom'], v => v === 'any' ? 'any color' : v === 'custom' ? 'custom #hex' : v.replace('_', ' '),
+        c.color == null ? 'any' : custom ? 'custom' : c.color);
+      return [
+        h('label', {}, 'Color', colorSel),
+        custom && h('input', { type: 'text', class: 'mono', size: 8, k: ui.k + 'hex', 'aria-label': 'Custom color hex',
+          placeholder: '#FFAA00', value: c.color, oninput: e => { c.color = e.target.value.trim(); ui.edit(); } }),
+        h('label', {}, 'Bold', triSelect({ k: ui.k + 'bold', onchange: e => { c.bold = strToTri(e.target.value); ui.edit(); } }, c.bold)),
+        h('label', {}, 'Clickable', triSelect({ k: ui.k + 'click',
+          onchange: e => { c.hasClickEvent = strToTri(e.target.value); ui.edit(); } }, c.hasClickEvent)),
+      ];
+    },
+    summary(c) {
+      const parts = [];
+      if (c.color != null) parts.push(`color = ${c.color}`);
+      if (c.bold != null) parts.push(c.bold ? 'bold' : 'not bold');
+      if (c.hasClickEvent != null) parts.push(c.hasClickEvent ? 'clickable' : 'not clickable');
+      return `format ${parts.join(', ') || '(any)'}`;
+    },
+  },
+};
+const conditionSummary = c => CONDITION_TYPES[c?.type]?.summary(c) ?? `${c?.type ?? '?'} (unsupported)`;
+
+/* ---------- Templates ----------
+ * To add a template, add one entry: label, desc, rule() returning the fields that differ
+ * from a blank rule, and optional focus (data-k of the field to focus afterwards).
+ */
+const cond = (type, fields) => ({ ...CONDITION_TYPES[type].create(), ...fields });
+const TEMPLATES = [
+  { label: 'Blank', desc: 'No conditions yet', rule: () => ({ name: 'New rule' }) },
+  { label: 'Whispers', desc: 'Private messages to the Secondary chat',
+    rule: () => ({ name: 'Whispers', conditions: [cond('messageType', { types: ['WHISPER_IN', 'WHISPER_OUT'] })] }) },
+  { label: 'Party / Guild', desc: 'Lines starting with [Party] or [Guild]',
+    rule: () => ({ name: 'Party / Guild', conditions: [cond('text', { mode: 'REGEX', pattern: '^\\[(Party|Guild)\\]' })] }) },
+  { label: 'Trade spam', desc: 'wts, wtb, trade, selling, buying',
+    rule: () => ({ name: 'Trade spam', conditions: [cond('text', { mode: 'WORDS', pattern: 'wts, wtb, trade, selling, buying' })] }) },
+  { label: 'Specific player', desc: 'Everything one player says', focus: 'c0-names',
+    rule: () => ({ name: 'Specific player', conditions: [cond('sender', { names: [] })] }) },
+  { label: 'Server announcements', desc: 'System lines starting with [Server]',
+    rule: () => ({ name: 'Server announcements', conditions: [cond('messageType', { types: ['SYSTEM'] }),
+      cond('text', { mode: 'STARTS_WITH', pattern: '[Server]' })] }) },
+  { label: 'Death messages', desc: 'Player death messages',
+    rule: () => ({ name: 'Death messages', conditions: [cond('messageType', { types: ['DEATH'] })] }) },
+];
+
+/* ---------- Rule model helpers ---------- */
+function newRule(fields = {}) {
+  return { id: crypto.randomUUID(), name: 'New rule', enabled: true, match: 'ALL', conditions: [], action: 'SECONDARY',
+    stopHere: true, modifiers: { sound: null, highlightColor: null }, ...fields };
+}
+
+/** Fills missing fields so the form can bind to them; keeps unknown fields untouched. */
+function normalizeRule(r) {
+  r.id ||= crypto.randomUUID();
+  r.name ??= 'New rule';
+  r.enabled ??= true;
+  r.match ??= 'ALL';
+  if (!Array.isArray(r.conditions)) r.conditions = [];
+  r.action ??= 'SECONDARY';
+  r.stopHere ??= true;
+  if (!r.modifiers || typeof r.modifiers !== 'object') r.modifiers = { sound: null, highlightColor: null };
+  return r;
+}
+
+function ruleSummary(r) {
+  const conds = r.conditions.length ? r.conditions.map(conditionSummary).join(r.match === 'ANY' ? ' or ' : ' and ') : '(no conditions)';
+  return `${conds} → ${r.action}`;
+}
+
+function addRule(rule, focusKey) {
+  state.rules.push(rule);
+  select(rule.id, focusKey);
+}
+
+function moveRule(from, to) {
+  if (to < 0 || to >= state.rules.length || from === to) return;
+  const [r] = state.rules.splice(from, 1);
+  state.rules.splice(to, 0, r);
+  changed(true);
+}
+
+/* ---------- Server API ---------- */
+class ApiStop extends Error {}
+
+async function api(method, path, body) {
+  if (state.expired) throw new ApiStop('expired');
+  let res;
+  try {
+    res = await fetch(path, {
+      method, cache: 'no-store',
+      headers: { 'X-SplitChat-Token': TOKEN, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    $('offline').classList.remove('hidden');
+    throw new ApiStop('offline');
+  }
+  $('offline').classList.add('hidden');
+  if (res.status === 403) { showExpired(); throw new ApiStop('expired'); }
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON body */ }
+  return { status: res.status, data };
+}
+
+function showExpired() {
+  state.expired = true;
+  document.body.replaceChildren(h('div', { class: 'fullpage', role: 'alert' },
+    h('h1', { text: 'SplitChat Rule editor' }), h('p', { text: MSG.expired })));
+}
+
+async function loadConfig() {
+  try {
+    const { status, data } = await api('GET', '/api/config');
+    if (status !== 200 || !data) { toast(`Could not load rules (HTTP ${status})`, true); return; }
+    state.meta = { ...DEFAULT_META, ...data.meta };
+    for (const k of Object.keys(DEFAULT_META)) if (!Array.isArray(state.meta[k]) || !state.meta[k].length) state.meta[k] = DEFAULT_META[k];
+    state.defaultRoute = data.defaultRoute ?? 'MAIN';
+    state.rules = (Array.isArray(data.rules) ? data.rules : []).map(normalizeRule);
+    state.savedSnapshot = JSON.stringify(state.rules);
+    state.selectedId = state.rules[0]?.id ?? null;
+    state.tester.type = state.meta.messageTypes.includes(state.tester.type) ? state.tester.type : state.meta.messageTypes[0];
+    state.loaded = true;
+    renderTesterInputs();
+    render();
+    scheduleTest();
+    pollDraft();
+  } catch (e) { if (!(e instanceof ApiStop)) throw e; }
+}
+
+async function save() {
+  if (!state.loaded || state.saving || !isDirty()) return;
+  state.saving = true;
+  renderHeader();
+  const sent = JSON.stringify(state.rules);
+  try {
+    const { status, data } = await api('POST', '/api/rules', { rules: state.rules });
+    if (status === 200 && data?.ok !== false) {
+      state.savedSnapshot = sent;
+      state.saveErrors = [];
+      toast(MSG.saved);
+    } else if (status === 400 || data?.ok === false) {
+      state.saveErrors = Array.isArray(data?.errors) ? data.errors : [];
+      const n = new Set(state.saveErrors.map(e => e.ruleId)).size;
+      toast(n ? `Not saved: ${n} rule${n > 1 ? 's have' : ' has'} problems (marked in red).` : 'Not saved: the rules were rejected.', true);
+      if (n && !errorsFor(state.selectedId).length) state.selectedId = state.saveErrors[0].ruleId;
+    } else {
+      toast(`Save failed (HTTP ${status})`, true);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiStop)) throw e;
+  } finally {
+    state.saving = false;
+    if (!state.expired) render();
+  }
+}
+
+// Live tester: debounced, and stale responses (an older request finishing late) are dropped.
+let testTimer, testSeq = 0;
+function scheduleTest() {
+  clearTimeout(testTimer);
+  testTimer = setTimeout(runTest, 250);
+}
+async function runTest() {
+  const rule = selectedRule();
+  const seq = ++testSeq;
+  if (!rule) { state.testResult = null; renderTestResult(); return; }
+  const t = state.tester;
+  const message = { text: t.text, sender: t.sender.trim() || null, type: t.type, server: t.server.trim() || null };
+  try {
+    const { status, data } = await api('POST', '/api/test', { rule, message });
+    if (seq !== testSeq) return;
+    state.testResult = status === 200 && data ? { ruleId: rule.id, ...data } : { ruleId: rule.id, failed: `Tester error (HTTP ${status})` };
+    renderTestResult();
+  } catch (e) { if (!(e instanceof ApiStop)) throw e; }
+}
+
+async function testRecent() {
+  const rule = selectedRule();
+  if (!rule) return;
+  state.recent = { ruleId: rule.id, loading: true };
+  renderRecent();
+  try {
+    const { status, data } = await api('POST', '/api/test-recent', { rule });
+    state.recent = status === 200 && data ? { ruleId: rule.id, ...data } : { ruleId: rule.id, failed: `HTTP ${status}` };
+  } catch (e) {
+    if (!(e instanceof ApiStop)) throw e;
+    state.recent = null;
+  }
+  renderRecent();
+}
+
+// Draft polling: only while the page is visible; a draft is appended as a new unsaved rule.
+let draftInFlight = false;
+async function pollDraft() {
+  if (!state.loaded || state.expired || draftInFlight || document.visibilityState !== 'visible') return;
+  draftInFlight = true;
+  try {
+    const { status, data } = await api('GET', '/api/draft');
+    if (status === 200 && data && typeof data === 'object' && !Array.isArray(data)) {
+      const rule = normalizeRule(data);
+      if (!state.rules.some(r => r.id === rule.id)) {  // guard in case the server returns the same draft twice
+        addRule(rule, 'f-name');
+        toast(MSG.draft);
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof ApiStop)) throw e;
+  } finally {
+    draftInFlight = false;
+  }
+}
+
+/* ---------- State changes ---------- */
+/** Call after mutating a rule. structural = the form must be rebuilt (rows added/removed, fields shown/hidden). */
+function changed(structural = false) {
+  if (structural) render();
+  else { keepFocus(renderList); renderHeader(); }
+  scheduleTest();
+}
+
+function select(id, focusKey) {
+  state.selectedId = id;
+  state.testResult = null;
+  render();
+  if (focusKey) document.querySelector(`[data-k="${CSS.escape(focusKey)}"]`)?.focus();
+  scheduleTest();
+}
+
+/* ---------- Rendering ---------- */
+function render() {
+  if (state.expired) return;
+  keepFocus(() => { renderList(); renderForm(); });
+  renderHeader();
+  renderTestResult();
+  renderRecent();
+}
+
+function renderHeader() {
+  const dirty = isDirty();
+  $('dirty').classList.toggle('hidden', !dirty);
+  $('btn-save').disabled = !dirty || state.saving || !state.loaded;
+  $('btn-save').textContent = state.saving ? 'Saving…' : 'Save';
+  document.title = (dirty ? '• ' : '') + 'SplitChat Rule editor';
+  $('default-route').textContent = state.loaded ? `If no rule matches: ${label('route', state.defaultRoute)} (set in the game's General settings).` : '';
+}
+
+function renderList() {
+  const list = $('rule-list');
+  if (!state.loaded) { list.replaceChildren(h('li', { class: 'muted', text: 'Loading…' })); return; }
+  list.replaceChildren(...state.rules.map((r, i) => {
+    const hasErr = errorsFor(r.id).length > 0;
+    const row = h('li', {
+      class: `rule-row${r.id === state.selectedId ? ' selected' : ''}${hasErr ? ' has-error' : ''}${r.enabled ? '' : ' disabled'}`,
+      draggable: 'true',
+      ondragstart: e => { state.dragId = r.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.id); row.classList.add('dragging'); },
+      ondragend: () => { state.dragId = null; keepFocus(renderList); },
+      ondragover: e => {
+        if (!state.dragId || state.dragId === r.id) return;
+        e.preventDefault();
+        const box = row.getBoundingClientRect();
+        const after = e.clientY > box.top + box.height / 2;
+        row.classList.toggle('drop-after', after);
+        row.classList.toggle('drop-before', !after);
+      },
+      ondragleave: () => row.classList.remove('drop-before', 'drop-after'),
+      ondrop: e => {
+        e.preventDefault();
+        const after = row.classList.contains('drop-after');
+        const from = state.rules.findIndex(x => x.id === state.dragId);
+        if (from < 0) return;
+        let to = i + (after ? 1 : 0);
+        if (from < to) to--;
+        state.dragId = null;
+        moveRule(from, to);
+      },
+    },
+      h('span', { class: 'handle', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⋮⋮'),
+      h('input', { type: 'checkbox', k: `en-${r.id}`, checked: !!r.enabled, 'aria-label': `Enable ${r.name}`,
+        onchange: e => { r.enabled = e.target.checked; changed(true); } }),
+      h('button', { type: 'button', class: 'row-main', k: `sel-${r.id}`, 'aria-current': r.id === state.selectedId ? 'true' : undefined,
+        onclick: () => select(r.id) },
+        h('span', { class: 'row-name' }, hasErr && h('span', { class: 'row-err', title: 'This rule has errors' }, '! '), r.name || '(unnamed)'),
+        h('span', { class: 'row-summary', text: ruleSummary(r), title: ruleSummary(r) })),
+      h('span', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn', k: `up-${r.id}`, 'aria-label': `Move ${r.name} up`, title: 'Move up', disabled: i === 0,
+          onclick: () => moveRule(i, i - 1) }, '↑'),
+        h('button', { type: 'button', class: 'btn', k: `down-${r.id}`, 'aria-label': `Move ${r.name} down`, title: 'Move down',
+          disabled: i === state.rules.length - 1, onclick: () => moveRule(i, i + 1) }, '↓'),
+        h('button', { type: 'button', class: 'btn', k: `dup-${r.id}`, 'aria-label': `Duplicate ${r.name}`, title: 'Duplicate',
+          onclick: () => {
+            const copy = { ...structuredClone(r), id: crypto.randomUUID(), name: `${r.name} (copy)` };
+            state.rules.splice(i + 1, 0, copy);
+            select(copy.id);
+          } }, '⧉'),
+        h('button', { type: 'button', class: 'btn danger', k: `del-${r.id}`, 'aria-label': `Delete ${r.name}`, title: 'Delete',
+          onclick: () => {
+            if (!confirm(`Delete rule "${r.name}"?`)) return;
+            state.rules.splice(i, 1);
+            if (state.selectedId === r.id) state.selectedId = (state.rules[i] ?? state.rules[i - 1])?.id ?? null;
+            changed(true);
+            document.querySelector(`[data-k="sel-${CSS.escape(state.selectedId ?? '')}"]`)?.focus();
+          } }, '✕')));
+    return row;
+  }));
+  if (!state.rules.length) list.append(h('li', { class: 'muted', text: 'No rules yet. Everything goes to the default route.' }));
+}
+
+function renderForm() {
+  const root = $('editor');
+  const r = selectedRule();
+  if (!r) { root.replaceChildren(h('div', { class: 'empty', text: state.loaded ? 'Select a rule or create a new one.' : 'Loading…' })); return; }
+  const ruleErrors = errorsFor(r.id, -1);
+
+  const conditionRows = r.conditions.map((c, i) => {
+    const type = CONDITION_TYPES[c?.type];
+    const ui = { k: `c${i}-`, edit: () => changed(false), restructure: () => changed(true) };
+    const errs = errorsFor(r.id, i);
+    return h('div', { class: `cond${errs.length ? ' err' : ''}`, 'data-index': i, role: 'group', 'aria-label': `Condition ${i + 1}` },
+      h('span', { class: 'cond-mark', 'aria-hidden': 'true' }),
+      type
+        ? selectEl({ k: `c${i}-type`, 'aria-label': 'Condition type',
+            onchange: e => { r.conditions[i] = CONDITION_TYPES[e.target.value].create(); changed(true); } },
+            Object.keys(CONDITION_TYPES), t => CONDITION_TYPES[t].label, c.type)
+        : h('span', { class: 'unsupported', text: `Unsupported condition (type ${c?.type ?? 'missing'})` }),
+      type ? h('div', { class: 'cond-fields' }, type.render(c, ui)) : h('span', { class: 'hint', text: 'Kept as-is. Edit it with a newer SplitChat or delete it.' }),
+      h('button', { type: 'button', class: 'btn icon danger', k: `c${i}-remove`, 'aria-label': `Remove condition ${i + 1}`, title: 'Remove condition',
+        onclick: () => { r.conditions.splice(i, 1); changed(true); } }, '✕'),
+      h('div', { class: 'cond-notes' }, errs.map(e => h('div', { class: 'error', text: e.message }))));
+  });
+
+  const hl = r.modifiers.highlightColor;
+  root.replaceChildren(
+    h('div', { class: 'form-row' },
+      h('label', { class: 'sr-only', for: 'f-name', text: 'Rule name' }),
+      h('input', { id: 'f-name', k: 'f-name', type: 'text', value: r.name ?? '', placeholder: 'Rule name',
+        oninput: e => { r.name = e.target.value; changed(false); } }),
+      h('label', {}, h('input', { type: 'checkbox', k: 'f-enabled', checked: !!r.enabled,
+        onchange: e => { r.enabled = e.target.checked; changed(true); } }), 'Enabled')),
+    ruleErrors.length ? h('ul', { class: 'errors', role: 'alert' }, ruleErrors.map(e => h('li', { text: e.message }))) : '',
+    h('div', { class: 'form-row' },
+      h('label', {}, 'Match',
+        selectEl({ k: 'f-match', onchange: e => { r.match = e.target.value; changed(false); } },
+          state.meta.matchModes, v => label('matchMode', v), r.match),
+        'of these conditions')),
+    h('div', { class: 'cond-list' }, conditionRows),
+    h('div', { class: 'form-row' },
+      h('button', { type: 'button', class: 'btn', k: 'f-addcond',
+        onclick: () => { r.conditions.push(CONDITION_TYPES.text.create()); changed(true);
+          document.querySelector(`[data-k="c${r.conditions.length - 1}-pattern"]`)?.focus(); } }, '+ Add condition')),
+    h('div', { class: 'form-row' },
+      h('label', {}, 'Then show in',
+        selectEl({ k: 'f-action', onchange: e => { r.action = e.target.value; changed(false); } },
+          state.meta.routes, v => label('route', v), r.action))),
+    h('div', { class: 'form-row' },
+      h('label', {}, h('input', { type: 'checkbox', k: 'f-stop', checked: !!r.stopHere,
+        'aria-describedby': 'stop-hint', onchange: e => { r.stopHere = e.target.checked; changed(false); } }), 'Stop here'),
+      h('span', { id: 'stop-hint', class: 'hint',
+        text: 'The first matching rule always sets where a message goes. Stop here also stops later matching rules from adding their sound or highlight.' })),
+    h('fieldset', {},
+      h('legend', { text: 'Modifiers (optional)' }),
+      h('div', { class: 'form-row' },
+        h('label', {}, 'Sound',
+          h('input', { type: 'text', class: 'mono', k: 'f-sound', list: 'sound-list', size: 34, placeholder: 'none',
+            value: r.modifiers.sound ?? '', oninput: e => { r.modifiers.sound = e.target.value.trim() || null; changed(false); } })),
+        h('datalist', { id: 'sound-list' }, COMMON_SOUNDS.map(s => h('option', { value: s })))),
+      h('div', { class: 'form-row' },
+        h('label', {}, h('input', { type: 'checkbox', k: 'f-hl', checked: hl != null,
+          onchange: e => { r.modifiers.highlightColor = e.target.checked ? ($('f-hlcolor').value || '#ffaa00').toUpperCase() : null; changed(true); } }),
+          'Highlight line'),
+        h('input', { type: 'color', id: 'f-hlcolor', k: 'f-hlcolor', 'aria-label': 'Highlight color',
+          value: /^#[0-9a-f]{6}$/i.test(hl ?? '') ? hl.toLowerCase() : '#ffaa00', disabled: hl == null,
+          oninput: e => { r.modifiers.highlightColor = e.target.value.toUpperCase(); changed(false); } }))));
+}
+
+function renderTestResult() {
+  const out = $('test-result');
+  const r = selectedRule();
+  const res = state.testResult?.ruleId === r?.id ? state.testResult : null;
+  // Clear per-condition markers and test notes; the form may have been rebuilt.
+  document.querySelectorAll('#editor .cond').forEach(row => {
+    const mark = row.querySelector('.cond-mark');
+    mark.textContent = ''; mark.className = 'cond-mark';
+    row.querySelectorAll('.cond-notes .t').forEach(n => n.remove());
+  });
+  out.className = '';
+  if (!r) { out.textContent = ''; return; }
+  if (!res) { out.textContent = '…'; return; }
+  if (res.failed) { out.textContent = res.failed; out.className = 'fail'; return; }
+
+  const rows = document.querySelectorAll('#editor .cond');
+  for (const c of res.conditions ?? []) {
+    const row = rows[c.index];
+    if (!row) continue;
+    const mark = row.querySelector('.cond-mark');
+    mark.textContent = c.passed ? '✔' : '✘';
+    mark.className = `cond-mark ${c.passed ? 'pass' : 'fail'}`;
+    mark.title = c.passed ? 'Passed' : 'Failed';
+    if (c.detail) row.querySelector('.cond-notes').append(h('div', { class: 't detail', text: c.detail }));
+  }
+  const ruleLevel = [];
+  for (const e of res.errors ?? []) {
+    const row = rows[e.conditionIndex];
+    if (row) row.querySelector('.cond-notes').append(h('div', { class: 't error', text: e.message }));
+    else ruleLevel.push(e.message);
+  }
+  if ((res.errors ?? []).length) {
+    out.className = 'fail';
+    out.textContent = `✘ Rule has errors${ruleLevel.length ? ': ' + ruleLevel.join('; ') : ' (see conditions above)'}`;
+  } else if (res.matched) {
+    out.className = 'pass';
+    out.textContent = `✔ Matches → ${label('route', r.action)}`;
+  } else {
+    out.className = 'fail';
+    out.textContent = '✘ No match';
+  }
+}
+
+function renderRecent() {
+  const box = $('recent');
+  const r = selectedRule();
+  $('btn-recent').disabled = !r;
+  const rec = state.recent?.ruleId === r?.id ? state.recent : null;
+  if (!rec) { box.replaceChildren(); return; }
+  if (rec.loading) { box.replaceChildren(h('p', { class: 'muted', text: 'Testing…' })); return; }
+  if (rec.failed) { box.replaceChildren(h('p', { class: 'errors', text: `Could not test recent chat (${rec.failed}).` })); return; }
+  if (rec.errors?.length) {
+    box.replaceChildren(h('ul', { class: 'errors' }, rec.errors.map(e => h('li', { text: e.message }))));
+    return;
+  }
+  const hits = rec.hits ?? [];
+  box.replaceChildren(
+    h('p', { text: `${hits.length} of ${rec.total ?? 0} recent messages match` }),
+    hits.length ? h('ul', { class: 'hits' }, hits.map(m => h('li', {},
+      h('span', { class: 'badge', text: label('messageType', m.type) }),
+      m.sender ? h('strong', { text: `<${m.sender}> ` }) : null,
+      m.text ?? ''))) : '');
+}
+
+function renderTesterInputs() {
+  const t = state.tester;
+  $('t-text').value = t.text;
+  $('t-sender').value = t.sender;
+  $('t-server').value = t.server;
+  $('t-type').replaceChildren(...state.meta.messageTypes.map(v => h('option', { value: v, text: label('messageType', v) })));
+  $('t-type').value = t.type;
+}
+
+function renderTemplateMenu() {
+  $('template-menu').replaceChildren(...TEMPLATES.map(t => h('li', { role: 'none' },
+    h('button', { type: 'button', role: 'menuitem', onclick: () => {
+      closeMenu();
+      const rule = newRule(t.rule());
+      addRule(rule, t.focus ?? 'f-name');
+    } }, t.label, h('small', { text: t.desc })))));
+}
+
+/* ---------- Menu, import / export ---------- */
+function openMenu() {
+  $('template-menu').classList.remove('hidden');
+  $('btn-new').setAttribute('aria-expanded', 'true');
+  $('template-menu').querySelector('button')?.focus();
+}
+function closeMenu() {
+  $('template-menu').classList.add('hidden');
+  $('btn-new').setAttribute('aria-expanded', 'false');
+}
+
+const exportJson = () => JSON.stringify({ splitchat: 1, rules: state.rules }, null, 2);
+
+async function doExport() {
+  const json = exportJson();
+  let copied = false;
+  try { await navigator.clipboard.writeText(json); copied = true; } catch { /* clipboard blocked: dialog below still shows the text */ }
+  $('export-note').textContent = copied ? 'Copied to the clipboard. You can also download it as a file.' : 'Copy the text below, or download it as a file.';
+  $('export-text').value = json;
+  $('dlg-export').showModal();
+  if (!copied) $('export-text').select();
+}
+
+function download() {
+  const url = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
+  h('a', { href: url, download: 'splitchat-rules.json' }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Parses import text; returns rules with fresh ids or throws an Error with a user message. */
+function parseImport(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error('That is not valid JSON.'); }
+  const list = Array.isArray(data) ? data : data?.rules;
+  if (!Array.isArray(list)) throw new Error('Expected { "splitchat": 1, "rules": [...] } or a list of rules.');
+  if (list.some(r => !r || typeof r !== 'object' || Array.isArray(r))) throw new Error('Every rule must be a JSON object.');
+  return list.map(r => normalizeRule({ ...r, id: crypto.randomUUID() }));
+}
+
+function doImport() {
+  const err = $('import-error');
+  try {
+    const rules = parseImport($('import-text').value);
+    if (!rules.length) throw new Error('No rules found.');
+    state.rules.push(...rules);
+    $('dlg-import').close();
+    select(rules[0].id);
+    toast(`Imported ${rules.length} rule${rules.length > 1 ? 's' : ''}. Click Save to use them.`);
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+  }
+}
+
+/* ---------- Event wiring ---------- */
+$('btn-save').addEventListener('click', save);
+$('btn-retry').addEventListener('click', () => state.loaded ? pollDraft() : loadConfig());
+$('btn-recent').addEventListener('click', testRecent);
+$('btn-export').addEventListener('click', doExport);
+$('btn-download').addEventListener('click', download);
+$('btn-import').addEventListener('click', () => {
+  $('import-text').value = '';
+  $('import-file').value = '';
+  $('import-error').classList.add('hidden');
+  $('dlg-import').showModal();
+});
+$('import-file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (f) $('import-text').value = await f.text();
+});
+$('btn-do-import').addEventListener('click', doImport);
+document.querySelectorAll('dialog [data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+
+$('btn-new').addEventListener('click', () => $('template-menu').classList.contains('hidden') ? openMenu() : closeMenu());
+$('template-menu').addEventListener('keydown', e => {
+  const items = [...$('template-menu').querySelectorAll('button')];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  if (e.key === 'Escape') { closeMenu(); $('btn-new').focus(); }
+});
+document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) closeMenu(); });
+
+for (const id of ['t-text', 't-sender', 't-server', 't-type']) {
+  $(id).addEventListener('input', e => { state.tester[id.slice(2)] = e.target.value; scheduleTest(); });
+}
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+});
+window.addEventListener('beforeunload', e => {
+  if (isDirty() && !state.expired) { e.preventDefault(); e.returnValue = ''; }
+});
+document.addEventListener('visibilitychange', pollDraft);
+window.addEventListener('focus', pollDraft);
+setInterval(pollDraft, 2000);
+
+/* ---------- Start ---------- */
+renderTemplateMenu();
+render();
+loadConfig();
+</script>
+</body>
+</html>

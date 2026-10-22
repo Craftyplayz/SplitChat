@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.splitchat.fabric.mixin",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": [
+    "ChatListenerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
